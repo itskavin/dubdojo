@@ -192,3 +192,28 @@ test('TXT dialogue reports a missing paired voice clip by name', async () => {
     'Folder/Scene/01_a.txt': ini({ caption: 'Hello', dub_timestamps: [0], dub_characters: ['Nikki'] }),
   })), /Missing voice clip for 01_a.txt/);
 });
+
+test('imports the supplied Say My Name scripts with a literal newline in Heisenberg’s caption', async () => {
+  const fixture = name => fs.readFileSync(require('node:path').join(__dirname, 'fixtures/choicer-multiline', name), 'utf8');
+  const pack = await read(zip({
+    'Folder/Scene/_pack_info.ini': fixture('_pack_info.ini'),
+    'Folder/Scene/01_a.ini': null, 'Folder/Scene/02_b.ini': null,
+    'Folder/Scene/01_Declan.txt': fixture('01_Declan.txt'), 'Folder/Scene/01_Declan.mp3': 'voice',
+    'Folder/Scene/201_Heisenberg.txt': fixture('201_Heisenberg.txt'), 'Folder/Scene/201_Heisenberg.ogg': 'voice',
+  }));
+  assert.equal(pack.title, 'Breaking Bad - Say My Name'); assert.equal(pack.authors, 'GlitchyBOI');
+  assert.deepEqual(Array.from(pack.refs, r => [r.start, r.speaker]), [[0.136, 'Declan'], [1.224, 'Heisenberg']]);
+  assert.equal(pack.refs[1].text, '“I\'m the man that is keeping it.\n”');
+});
+test('multiline values preserve escaped quotes, blank lines and INI-like text', () => {
+  const caption = 'First "quoted" line\n\n[data]\ncaption=still text\n  final line';
+  const config = '[data]\ncaption=' + JSON.stringify(caption).replaceAll('\\n', '\n') + '\ndub_timestamps=[\n  0,\n  1.25\n]\ndub_characters=[\n  "A",\n  "B"\n]\n';
+  const data = parseINI(config);
+  assert.equal(data.caption, caption);
+  assert.equal(JSON.stringify(data.dub_timestamps), '[0,1.25]');
+  assert.equal(JSON.stringify(data.dub_characters), '["A","B"]');
+});
+test('malformed multiline captions and arrays fail with the responsible field name', () => {
+  assert.throws(() => parseINI('[data]\ncaption="first\nsecond'), /Invalid caption.*unterminated/);
+  assert.throws(() => parseINI('[data]\ndub_timestamps=[\n0,\n1'), /Invalid dub_timestamps.*unterminated/);
+});

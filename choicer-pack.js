@@ -5,15 +5,38 @@ window.ChoicerPack = (() => {
   const VIDEO = /\/dub_video\.(ogv|webm|mp4|mkv|mov)$/i;
   const base = path => path.replace(/\\/g, '/').split('/').pop();
   function parseINI(text) {
-    const out = Object.create(null); let data = false;
-    for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
-      const s = line.trim();
+    const out = Object.create(null), lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+    let data = false;
+    for (let i = 0; i < lines.length; i++) {
+      const s = lines[i].trim();
       if (!s || /^[;#]/.test(s)) continue;
       if (/^\[.*\]$/.test(s)) { data = s.toLowerCase() === '[data]'; continue; }
       if (!data) continue;
       const m = s.match(/^([\w]+)\s*=\s*(.*)$/); if (!m) continue;
-      try { out[m[1].toLowerCase()] = JSON.parse(m[2]); }
-      catch { throw new Error(`Invalid ${m[1]} in the pack's INI file`); }
+      // Godot ConfigFile allows literal newlines inside strings and across arrays.
+      // Escape string newlines for JSON without treating quoted text as INI keys/sections.
+      let part = m[2], json = '', quoted = false, escaped = false, depth = 0;
+      for (;;) {
+        for (const c of part) {
+          if (quoted) {
+            json += c.charCodeAt(0) < 32 ? JSON.stringify(c).slice(1, -1) : c;
+            if (escaped) escaped = false;
+            else if (c === '\\') escaped = true;
+            else if (c === '"') quoted = false;
+          } else {
+            json += c;
+            if (c === '"') quoted = true;
+            else if (c === '[' || c === '{') depth++;
+            else if (c === ']' || c === '}') depth--;
+          }
+        }
+        if (!quoted && depth <= 0) break;
+        if (++i >= lines.length) throw new Error(`Invalid ${m[1]} in the pack's script file (unterminated value)`);
+        json += quoted ? '\\n' : '\n';
+        part = lines[i];
+      }
+      try { out[m[1].toLowerCase()] = JSON.parse(json); }
+      catch { throw new Error(`Invalid ${m[1]} in the pack's script file`); }
     }
     return out;
   }

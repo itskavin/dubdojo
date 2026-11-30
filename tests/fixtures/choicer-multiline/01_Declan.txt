@@ -1,0 +1,6 @@
+[data]
+
+caption="“Who the hell are you?”"
+image="01_Declan.png"
+dub_timestamps=[0.136]
+dub_characters=["Declan"]
