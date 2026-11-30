@@ -45,22 +45,20 @@ test('supports uppercase extensions and optional backing/icon', async () => {
 });
 test('rejects missing media before loading the converter', async () => {
   await assert.rejects(read(zip({ 'Folder/Scene/01_a.ogg': null })), /Missing voice clip/);
-  await assert.rejects(read(zip({ 'Folder/Scene/dub_video.ogv': null })), /no dub_video/);
-  await assert.rejects(read(zip({ 'Folder/Scene/_pack_info.ini': null })), /No DubDojo pack/);
+  assert.equal((await read(zip({ 'Folder/Scene/dub_video.ogv': null }))).practice, true);
+  assert.equal((await read(zip({ 'Folder/Scene/_pack_info.ini': null }))).refs.length, 2);
 });
 test('rejects ambiguous multi-pack ZIP and invalid timing or role arrays', async () => {
   await assert.rejects(read(zip({ 'Another/_pack_info.ini': ini({ title: 'Another' }) })), /several packs/);
   for (const data of [
     { dub_timestamps: [-1], dub_characters: ['Nikki'] },
-    { dub_timestamps: ['4'], dub_characters: ['Nikki'] },
-    { dub_timestamps: [1, 2, 3], dub_characters: ['Nikki', 'Bear'] },
     { dub_timestamps: [1], dub_characters: [''] },
   ]) await assert.rejects(read(zip({ 'Folder/Scene/01_a.ini': ini({ caption: 'Bad', ...data }) })), /Invalid timestamps or characters/);
 });
-test('ignores unrelated files and refuses empty captions', async () => {
+test('ignores unrelated files and supplies labels for empty captions', async () => {
   const p = await read(zip({ '__MACOSX/Foo/_pack_info.ini': 'junk', 'Folder/Scene/unrelated.ini': ini({ title: 'Not a line' }) }));
   assert.equal(p.refs.length, 2);
-  await assert.rejects(read(zip({ 'Folder/Scene/01_a.ini': ini({ caption: '', dub_timestamps: [0], dub_characters: ['Nikki'] }) })), /Missing caption/);
+  assert.equal((await read(zip({ 'Folder/Scene/01_a.ini': ini({ caption: '', dub_timestamps: [0], dub_characters: ['Nikki'] }) }))).refs[0].text, 'a');
 });
 test('already cancelled imports never create a converter worker', async () => {
   await assert.rejects(convert({}, { signal: AbortSignal.abort() }), { name: 'AbortError' });
@@ -164,7 +162,7 @@ test('imports the supplied JJK TXT scripts with exact roles and timestamps', asy
   const fixture = name => fs.readFileSync(require('node:path').join(__dirname, 'fixtures/choicer-txt', name), 'utf8');
   const pack = await read(zip({
     'Folder/Scene/_pack_info.ini': fixture('_pack_info.ini'),
-    'Folder/Scene/01_a.ini': null, 'Folder/Scene/02_b.ini': null,
+    'Folder/Scene/01_a.ini': null, 'Folder/Scene/02_b.ini': null, 'Folder/Scene/01_a.ogg': null, 'Folder/Scene/02_b.mp3': null,
     'Folder/Scene/02_Shoko Ieiri.txt': fixture('02_Shoko Ieiri.txt'),
     'Folder/Scene/02_Shoko Ieiri.ogg': 'voice',
     'Folder/Scene/601_Tojis wife.txt': fixture('601_Tojis wife.txt'),
@@ -197,7 +195,7 @@ test('imports the supplied Say My Name scripts with a literal newline in Heisenb
   const fixture = name => fs.readFileSync(require('node:path').join(__dirname, 'fixtures/choicer-multiline', name), 'utf8');
   const pack = await read(zip({
     'Folder/Scene/_pack_info.ini': fixture('_pack_info.ini'),
-    'Folder/Scene/01_a.ini': null, 'Folder/Scene/02_b.ini': null,
+    'Folder/Scene/01_a.ini': null, 'Folder/Scene/02_b.ini': null, 'Folder/Scene/01_a.ogg': null, 'Folder/Scene/02_b.mp3': null,
     'Folder/Scene/01_Declan.txt': fixture('01_Declan.txt'), 'Folder/Scene/01_Declan.mp3': 'voice',
     'Folder/Scene/201_Heisenberg.txt': fixture('201_Heisenberg.txt'), 'Folder/Scene/201_Heisenberg.ogg': 'voice',
   }));

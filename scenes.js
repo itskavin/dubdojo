@@ -251,13 +251,15 @@ async function readZip(blob) {
     if (cd.getUint32(p, true) !== 0x02014b50) throw new Error('damaged zip directory');
     const nl = cd.getUint16(p + 28, true), xl = cd.getUint16(p + 30, true), cl = cd.getUint16(p + 32, true);
     entries.set(dec.decode(new Uint8Array(cd.buffer, p + 46, nl)),
-      { method: cd.getUint16(p + 10, true), comp: cd.getUint32(p + 20, true), lo: cd.getUint32(p + 42, true) });
+      { flags: cd.getUint16(p + 8, true), method: cd.getUint16(p + 10, true), comp: cd.getUint32(p + 20, true), lo: cd.getUint32(p + 42, true) });
     p += 46 + nl + xl + cl;
   }
+  let fallback;
   return {
     names: [...entries.keys()],
     async get(name, type = '') {
       const en = entries.get(name); if (!en) return null;
+      if (en.flags & 1) throw new Error('This ZIP is password protected. Extract it first, then use Import folder.');
       const lh = new DataView(await blob.slice(en.lo, en.lo + 30).arrayBuffer());
       if (lh.getUint32(0, true) !== 0x04034b50) throw new Error('damaged zip entry ' + name);
       const start = en.lo + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
@@ -273,6 +275,7 @@ async function readZip(blob) {
         if (!window.fflate) throw new Error('The ZIP decoder did not load. Reload this page and try again.');
         return new Blob([window.fflate.inflateSync(new Uint8Array(await raw.arrayBuffer()))], { type });
       }
+      if (window.PackArchive) { const archive = await (fallback ||= PackArchive.unpack(blob)); return archive.get(name, type); }
       throw new Error('unsupported zip compression in ' + name);
     },
   };
@@ -1170,13 +1173,29 @@ async function exportPack(sc, o) {
   download(`${slug(sc.title)}.dubpack.zip`, zip, 'application/zip');
 }
 async function importPack(after = renderLibrary) {
-  const f = await pickFile('.zip,application/zip'); if (!f) return null;
+  const f = await pickFile('.zip,.7z,.rar,.tar,.gz,.tgz,.bz2,.tbz2,.xz,.txz,application/zip'); if (!f) return null;
   return importPackFile(f, after);
 }
 async function importPackFile(f, after = renderLibrary) {
   try {
-    const z = await readZip(f);
-    const jb = await z.get('dubpack.json');
+    const z = window.PackArchive ? await PackArchive.open(f, readZip) : await readZip(f);
+    return await importPackContent(z, after);
+  } catch (e) { return packImportError(e, after); }
+}
+async function importPackContent(z, after = renderLibrary) {
+    const choices = ChoicerPack.listPacks(z);
+    let selected = choices[0];
+    if (choices.length > 1) {
+      const choice = await choose('Choose a pack', 'This archive contains several packs. Choose the one you want to dub.', choices.map((p, i) => [String(i), p.title, 'primary']));
+      if (choice == null) return null;
+      selected = choices[+choice];
+    }
+    if (selected.root) {
+      const parent = z, root = selected.root;
+      z = { names: parent.names.filter(n => n.startsWith(root)).map(n => n.slice(root.length)), get: (name, type) => parent.get(root + name, type) };
+    }
+    const manifest = z.names.find(name => /^dubpack\.json$/i.test(name));
+    const jb = manifest ? await z.get(manifest) : null;
     if (!jb) {
       const sc = await importChoicerPack(z);
       if (sc) after?.(sc);
@@ -1208,7 +1227,8 @@ async function importPackFile(f, after = renderLibrary) {
     toast(`Imported “${sc.title}”: ${sc.lines.length} lines, ${n} takes${hasVideo ? ', video included' : ''}`);
     after?.(sc);
     return sc;
-  } catch (e) {
+}
+function packImportError(e, after = renderLibrary) {
     const message = String(e.message || e);
     toast('Import failed: ' + message);
     const { s, close } = sheet();
@@ -1218,7 +1238,15 @@ async function importPackFile(f, after = renderLibrary) {
       h('p', { class: 'muted' }, 'If this keeps happening, share this error and your browser name.'),
       h('div', { class: 'row' }, h('span'), h('button', { class: 'primary', onclick: () => { close(); importPack(after); } }, 'Choose pack again')));
     return null;
-  }
+}
+async function importPackFolder(after = renderLibrary) {
+  const files = await new Promise(resolve => {
+    const input = h('input', { type: 'file', multiple: true, onchange: () => resolve(input.files) });
+    input.webkitdirectory = true; input.click();
+  });
+  if (!files?.length) return null;
+  try { return await importPackContent(PackArchive.folder(files), after); }
+  catch (e) { return packImportError(e, after); }
 }
 
 /** Convert the source assets once, then use the same player/editor/export as native packs. */
@@ -1226,11 +1254,20 @@ async function importChoicerPack(z) {
   const controller = new AbortController();
   const { s, close } = sheet({ onClose: () => controller.abort() });
   const status = h('p', { role: 'status', 'aria-live': 'polite' }, 'Reading pack…');
-  fill(s, head('Import The Choicer Voicer pack', close, 'Cancel'), status,
+  const details = h('p', { class: 'muted' });
+  fill(s, head('Import voice or dub pack', close, 'Cancel'), status, details,
     h('p', { class: 'muted' }, 'The first import downloads a video converter. Conversion can take a few minutes. Keep this tab open; your media stays on this device.'));
   let savedId = null;
   try {
-    const pack = await ChoicerPack.read(z);
+    const options = {};
+    const subtitles = z.names.filter(name => /\.(srt|vtt|ass|ssa)$/i.test(name));
+    if (subtitles.length > 1 && !z.names.some(name => ChoicerPack.AUDIO.test(name) && !/^_/.test(name.split('/').pop()))) {
+      const selected = await choose('Choose subtitle script', 'Select the language or script you want to dub.', subtitles.map((name, i) => [String(i), name, 'primary']));
+      if (selected == null) return null;
+      options.subtitle = subtitles[+selected];
+    }
+    const pack = await ChoicerPack.read(z, options);
+    details.textContent = pack.notes.join(' ');
     if (controller.signal.aborted) return null;
     const result = await ChoicerPack.convert(pack, { signal: controller.signal, onProgress: text => { status.textContent = text; } });
     const chars = {}, roles = new Map();
@@ -1239,7 +1276,7 @@ async function importChoicerPack(z) {
         const id = 'role_' + roles.size;
         roles.set(r.speaker, id); chars[id] = { name: r.speaker, color: PALETTE[(roles.size - 1) % PALETTE.length], voice: {} };
       }
-      return { id: 'cv_' + (i + 1), start: r.start, end: Math.min(result.duration, r.start + result.lengths[r.file]), speaker: roles.get(r.speaker), text: r.text };
+      return { id: 'cv_' + (i + 1), start: result.starts?.[i] ?? r.start, end: result.ends?.[i] ?? Math.min(result.duration, r.start + result.lengths[r.file]), speaker: roles.get(r.speaker), text: r.text };
     });
     let thumb = '';
     if (pack.icon) {
@@ -1253,7 +1290,7 @@ async function importChoicerPack(z) {
       } catch { /* A broken optional cover must not prevent dubbing. */ }
       finally { URL.revokeObjectURL(url); }
     }
-    const { scene: sc } = normScene(newScene({ title: pack.title, source: { kind: 'file', name: 'scene.mp4' }, lines, chars,
+    const { scene: sc } = normScene(newScene({ title: pack.title + (pack.practice ? ' — Voice practice' : ''), source: { kind: 'file', name: pack.practice ? 'voice-practice.mp4' : 'scene.mp4' }, lines, chars,
       credits: `The Choicer Voicer pack${pack.authors ? ' by ' + pack.authors : ''}`, clipStart: 0, clipEnd: result.duration, thumb }));
     if (controller.signal.aborted) return null;
     savedId = sc.id;
@@ -1332,7 +1369,8 @@ function renderLibrary() {
     ['clapper', 'Video file', 'MP4 or WebM from your device', addFile],
     ['link', 'Video link', 'A direct .mp4 or .webm URL', addLink],
     ['tv', 'YouTube', 'Dub over a YouTube video', () => addYouTube()],
-    ['upload', 'Import pack', 'DubDojo or The Choicer Voicer ZIP', () => importPack()],
+    ['upload', 'Import pack', 'ZIP, 7Z, RAR or TAR archives', () => importPack()],
+    ['folder', 'Import folder', 'An extracted voice or dub pack', () => importPackFolder()],
   ];
   const list = h('div', { class: 'mk-list' });
   if (!SC.list.length) {
@@ -1500,6 +1538,6 @@ function editCopy(data) {
 
 // shared with game.js, and handles for tests / debugging
 window.DubStudio = { SC, ST, parseSRT, parseASS, parseSubs, toSRT, makeZip, readZip, scoreTake, ytId, openStudio, dubRun, watch, sampleScene,
-  Mixer, loadBacking, htmlPlayer, ytPlayer, drawSub, normScene, saveScenes, takePack, fmt, parseT, sourceLabel, importPack, importPackFile, exportPackModal,
+  Mixer, loadBacking, htmlPlayer, ytPlayer, drawSub, normScene, saveScenes, takePack, fmt, parseT, sourceLabel, importPack, importPackFile, importPackFolder, exportPackModal,
   exportPack, editCopy, safeColor, renderLibrary, VIDEO_TYPES, clamp, num };
 })();

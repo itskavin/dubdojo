@@ -160,7 +160,8 @@ function renderHome(withHero) {
       grid),
     h('section', { class: 'psec', 'aria-labelledby': 'h-mine' },
       h('div', { class: 'sec-head' }, h('h2', { class: 'sec-title', id: 'h-mine' }, 'My packs'),
-        btn('ghost sm', 'upload', 'Import pack (.zip)', () => D.importPack(() => route()))),
+        h('div', { class: 'toolbar', style: 'margin:0' }, btn('ghost sm', 'upload', 'Import pack', () => D.importPack(() => route())),
+          btn('ghost sm', 'folder', 'Import folder', () => D.importPackFolder(() => route())))),
       myGrid),
     footer());
   $main.replaceChildren(page);
