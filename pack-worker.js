@@ -1,6 +1,9 @@
 /* Single-thread FFmpeg WASM: works on static hosting without cross-origin isolation. */
 'use strict';
-const CORE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core';
+const CORES = [
+  'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core',
+  'https://unpkg.com/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core',
+];
 const progress = text => postMessage({ op: 'progress', text });
 async function fetchBytes(url, label) {
   const response = await fetch(url);
@@ -21,9 +24,20 @@ onmessage = async ({ data }) => {
   let script;
   try {
     progress('Loading video converter (about 31 MB on first import)…');
-    script = URL.createObjectURL(new Blob([await fetchBytes(CORE + '.js', 'Loading converter')], { type: 'text/javascript' }));
-    importScripts(script);
-    const core = await createFFmpegCore({ wasmBinary: await fetchBytes(CORE + '.wasm', 'Loading converter') });
+    let core, downloadError;
+    for (const source of CORES) {
+      try {
+        script = URL.createObjectURL(new Blob([await fetchBytes(source + '.js', 'Loading converter')], { type: 'text/javascript' }));
+        importScripts(script);
+        core = await createFFmpegCore({ wasmBinary: await fetchBytes(source + '.wasm', 'Loading converter') });
+        break;
+      } catch (e) {
+        downloadError = e;
+        if (script) { URL.revokeObjectURL(script); script = null; }
+        progress('Trying another converter download source…');
+      }
+    }
+    if (!core) throw new Error('The video converter could not load. Check your connection and retry. ' + (downloadError?.message || ''));
     let lastLog = '';
     core.setLogger(({ message }) => { lastLog = message; });
     const run = args => { core.reset(); if (core.exec(...args) !== 0) throw new Error('Could not convert this pack’s video: ' + lastLog.slice(0, 200)); };
@@ -58,8 +72,19 @@ onmessage = async ({ data }) => {
     run([...args, '-filter_complex', filters.join(';'), '-map', '0:v:0', '-map', '[dialogue]',
       '-vf', 'scale=min(960\\,iw):-2', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-pix_fmt', 'yuv420p', '-threads', '1',
       '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-t', String(videoDuration), '-movflags', '+faststart', 'scene.mp4']);
-    const bytes = core.FS.readFile('scene.mp4');
-    postMessage({ op: 'done', video: new Blob([bytes], { type: 'video/mp4' }), duration: videoDuration, lengths });
+    const video = new Blob([core.FS.readFile('scene.mp4')], { type: 'video/mp4' });
+    // Normalize backing too: the source can be MP3, OGG, WAV, etc. AAC plays across browsers.
+    core.FS.unlink('scene.mp4');
+    core.FS.unlink(data.video.name);
+    for (const clip of data.clips) core.FS.unlink(clip.name);
+    let backing = null;
+    if (data.backing) {
+      progress('Preparing music and effects…');
+      core.FS.writeFile('backing.input', new Uint8Array(await data.backing.arrayBuffer()));
+      run(['-i', 'backing.input', '-vn', '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-t', String(videoDuration), '-movflags', '+faststart', 'backing.m4a']);
+      backing = new Blob([core.FS.readFile('backing.m4a')], { type: 'audio/mp4' });
+    }
+    postMessage({ op: 'done', video, backing, duration: videoDuration, lengths });
   } catch (e) { postMessage({ op: 'error', error: e.message || String(e) }); }
   finally { if (script) URL.revokeObjectURL(script); }
 };

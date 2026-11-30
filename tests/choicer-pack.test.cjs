@@ -122,3 +122,40 @@ test('failed imports show the full error in a persistent dialog', async () => {
   assert.equal(paragraphs.find(p => p.props.role === 'alert').kids[0], 'not a zip file');
   assert.equal(D.SC.list.length, 0); assert.match(notices[0], /Import failed/);
 });
+
+test('MP3 backing and every supported audio extension are preserved for conversion', async () => {
+  for (const ext of ['mp3', 'ogg', 'wav', 'opus', 'm4a', 'flac']) {
+    const pack = await read(zip({
+      'Folder/Scene/01_a.ogg': null, ['Folder/Scene/01_a.' + ext]: 'voice',
+      'Folder/Scene/_backing_track.ogg': null, 'Folder/Scene/_backing_track.mp3': 'music',
+    }));
+    assert.equal(pack.backing.type, 'audio/mpeg');
+    assert.ok(pack.clips.some(c => c.name.endsWith('.' + ext)));
+  }
+});
+test('compressed ZIPs use the bundled decoder when raw DecompressionStream is unavailable', async () => {
+  const zlib = require('node:zlib');
+  const payload = Buffer.from('A compressed caption with Unicode: “Hello!”');
+  const filename = Buffer.from('caption.ini'), compressed = zlib.deflateRawSync(payload);
+  const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50); local.writeUInt16LE(8, 8); local.writeUInt16LE(filename.length, 26);
+  const directory = Buffer.alloc(46); directory.writeUInt32LE(0x02014b50); directory.writeUInt16LE(8, 10);
+  directory.writeUInt32LE(compressed.length, 20); directory.writeUInt32LE(payload.length, 24); directory.writeUInt16LE(filename.length, 28);
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50); end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(directory.length + filename.length, 12); end.writeUInt32LE(local.length + filename.length + compressed.length, 16);
+  const blob = new Blob([local, filename, compressed, directory, filename, end]);
+  for (const native of [undefined, class { constructor() { throw new TypeError('Unsupported format'); } }]) {
+    const D = studio([], { window: { DecompressionStream: native, fflate: require('../vendor/fflate.js') } });
+    const archive = await D.readZip(blob);
+    assert.equal(await (await archive.get('caption.ini')).text(), payload.toString());
+  }
+});
+test('converter receives backing track so MP3 and OGG are normalized with the video', async () => {
+  let worker, sent;
+  context.Worker = class { constructor() { worker = this; } postMessage(data) { sent = data; } terminate() {} };
+  const pack = await read(zip());
+  const job = convert(pack);
+  assert.equal(sent.backing, pack.backing);
+  const backing = new Blob(['aac'], { type: 'audio/mp4' });
+  worker.onmessage({ data: { op: 'done', backing } });
+  assert.equal((await job).backing.type, 'audio/mp4');
+});

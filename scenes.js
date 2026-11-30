@@ -264,8 +264,14 @@ async function readZip(blob) {
       const raw = blob.slice(start, start + en.comp);
       if (en.method === 0) return new Blob([raw], { type });
       if (en.method === 8) {
-        if (!window.DecompressionStream) throw new Error('this browser cannot unpack compressed zips; re-zip without compression');
-        return new Blob([await new Response(raw.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob()], { type });
+        // Some browsers expose DecompressionStream without supporting ZIP's raw DEFLATE.
+        if (window.DecompressionStream) {
+          try {
+            return new Blob([await new Response(raw.stream().pipeThrough(new window.DecompressionStream('deflate-raw'))).blob()], { type });
+          } catch (e) { if (!window.fflate) throw e; }
+        }
+        if (!window.fflate) throw new Error('The ZIP decoder did not load. Reload this page and try again.');
+        return new Blob([window.fflate.inflateSync(new Uint8Array(await raw.arrayBuffer()))], { type });
       }
       throw new Error('unsupported zip compression in ' + name);
     },
@@ -1236,14 +1242,22 @@ async function importChoicerPack(z) {
       return { id: 'cv_' + (i + 1), start: r.start, end: Math.min(result.duration, r.start + result.lengths[r.file]), speaker: roles.get(r.speaker), text: r.text };
     });
     let thumb = '';
-    if (pack.icon && pack.icon.size < 220000) thumb = await new Promise((resolve, reject) => {
-      const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error); reader.readAsDataURL(pack.icon);
-    });
+    if (pack.icon) {
+      const url = URL.createObjectURL(pack.icon);
+      try {
+        const img = new Image(); img.src = url; await img.decode();
+        const scale = Math.min(1, 480 / Math.max(img.width, img.height));
+        const canvas = h('canvas', { width: Math.max(1, Math.round(img.width * scale)), height: Math.max(1, Math.round(img.height * scale)) });
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        thumb = canvas.toDataURL('image/jpeg', 0.8);
+      } catch { /* A broken optional cover must not prevent dubbing. */ }
+      finally { URL.revokeObjectURL(url); }
+    }
     const { scene: sc } = normScene(newScene({ title: pack.title, source: { kind: 'file', name: 'scene.mp4' }, lines, chars,
       credits: `The Choicer Voicer pack${pack.authors ? ' by ' + pack.authors : ''}`, clipStart: 0, clipEnd: result.duration, thumb }));
     if (controller.signal.aborted) return null;
     savedId = sc.id;
-    await db.putClip('video', sc.id, { blob: result.video, name: 'scene.mp4', backing: pack.backing });
+    await db.putClip('video', sc.id, { blob: result.video, name: 'scene.mp4', backing: result.backing });
     if (controller.signal.aborted) { await db.delClip('video', sc.id); return null; }
     SC.list.unshift(sc); saveScenes(); savedId = null;
     navigator.storage?.persist?.().catch(() => {});

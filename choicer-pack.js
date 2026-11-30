@@ -58,7 +58,7 @@ window.ChoicerPack = (() => {
   function convert(pack, { signal, onProgress = () => {} } = {}) {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(new DOMException('Import cancelled', 'AbortError'));
-      const worker = new Worker('pack-worker.js?v=20261122-2');
+      const worker = new Worker('pack-worker.js?v=20261201-2');
       const cleanup = () => { worker.terminate(); signal?.removeEventListener('abort', abort); };
       const abort = () => { cleanup(); reject(new DOMException('Import cancelled', 'AbortError')); };
       signal?.addEventListener('abort', abort, { once: true });
@@ -68,7 +68,7 @@ window.ChoicerPack = (() => {
         else if (data.op === 'done') { cleanup(); resolve(data); }
         else if (data.op === 'error') { cleanup(); reject(new Error(data.error)); }
       };
-      worker.postMessage({ video: pack.video, clips: pack.clips, refs: pack.refs.map(({ file, start }) => ({ file, start })) });
+      worker.postMessage({ video: pack.video, clips: pack.clips, backing: pack.backing, refs: pack.refs.map(({ file, start }) => ({ file, start })) });
     });
   }
   return { parseINI, read, convert };

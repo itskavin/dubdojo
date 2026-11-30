@@ -23,11 +23,11 @@ The microphone only works over `https://` or on `localhost`. Opening the file di
 
 In **Packs → Import pack (.zip)** or **Make a pack → Import pack**, select the downloaded ZIP directly. Video dub packs from The Choicer Voicer are detected using `_pack_info.ini`; DubDojo imports the title, authors, cover, captions, character names and exact `dub_timestamps`. Voice-clip lengths determine the line end times, including overlapping dialogue.
 
-The importer converts `dub_video.ogv` and the supplied voice clips into a playable MP4 (up to 960 pixels wide) locally. The first import downloads about 31 MB of FFmpeg WASM; conversion can take a few minutes and can be cancelled. Music/effects from `_backing_track` stay separate and continue while you record. Original voice clips become reference audio, so they do not count as your recordings or scores. Exporting a `.dubpack.zip` with video preserves the backing track for re-import without another conversion.
+The importer converts `dub_video.ogv` and the supplied voice clips into a playable MP4 (up to 960 pixels wide) locally. The first import downloads about 31 MB of FFmpeg WASM; conversion can take a few minutes and can be cancelled. MP3, OGG, WAV, Opus, M4A and FLAC voice clips are supported. Music/effects from `_backing_track` are converted to AAC, stay separate and continue while you record. Compressed ZIPs also work in browsers without native raw DEFLATE support. Original voice clips become reference audio, so they do not count as your recordings or scores. Exporting a `.dubpack.zip` with video preserves the backing track for re-import without another conversion.
 
 Import one video dub pack per ZIP. Packs containing only soundboard clips and images, without a `dub_video` file, are not supported.
 
-Run importer checks with `node --test tests/choicer-pack.test.cjs`.
+Run importer checks with `node --test tests/choicer-pack.test.cjs`. For real codec checks, install native `ffmpeg`/`ffprobe`, place the pinned `@ffmpeg/core` 0.12.10 UMD JS/WASM files in a local directory, and run `DUBDOJO_FFMPEG_CORE_DIR=/path/to/core node --test tests/pack-worker-media.test.cjs`.
 
 ## Voice engines
 - **Browser robot voice:** the browser's built-in speech. It's instant and needs no download, but the voices differ from device to device.
