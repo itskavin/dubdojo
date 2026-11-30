@@ -28,8 +28,15 @@ window.ChoicerPack = (() => {
     const video = local.find(n => VIDEO.test('/' + base(n)));
     if (!video) throw new Error('This pack has no dub_video file. Import a The Choicer Voicer video dub pack.');
     const refs = [], clips = new Map();
-    const inis = local.filter(n => /\.ini$/i.test(n) && !base(n).startsWith('_')).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-    for (const name of inis) {
+    // Choicer Voicer packs use both .ini and .txt for the same [data] format.
+    // Prefer .ini when a pack includes copies of the same script in both formats.
+    const scripts = new Map();
+    for (const name of local.filter(n => /\.(ini|txt)$/i.test(n) && !base(n).startsWith('_'))) {
+      const stem = base(name).slice(0, -4).toLowerCase();
+      if (!scripts.has(stem) || /\.ini$/i.test(name)) scripts.set(stem, name);
+    }
+    const ordered = [...scripts.values()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    for (const name of ordered) {
       const data = parseINI(await (await z.get(name)).text());
       if (data.dub_timestamps == null) continue;
       const starts = data.dub_timestamps, roles = data.dub_characters;
@@ -44,7 +51,7 @@ window.ChoicerPack = (() => {
       starts.forEach((start, i) => refs.push({ file: clips.get(audio).name, start, speaker: roles[roles.length === 1 ? 0 : i].trim(), text: data.caption.trim() }));
       if (refs.length > 500) throw new Error('This pack has too many lines (maximum 500 per import).');
     }
-    if (!refs.length) throw new Error('No timed dialogue found in this video dub pack.');
+    if (!refs.length) throw new Error('No timed dialogue found. Expected .ini or .txt scripts containing [data] and dub_timestamps.');
     refs.sort((a, b) => a.start - b.start);
     const backing = local.find(n => /^_backing_track\./i.test(base(n)) && AUDIO.test(n));
     const mime = n => /\.mp3$/i.test(n) ? 'audio/mpeg' : /\.wav$/i.test(n) ? 'audio/wav' : /\.m4a$/i.test(n) ? 'audio/mp4' : /\.flac$/i.test(n) ? 'audio/flac' : 'audio/ogg';

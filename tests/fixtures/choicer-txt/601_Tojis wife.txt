@@ -1,0 +1,6 @@
+[data]
+
+caption="[Tojis wife] “Please take care of Megumi”"
+image="601_Tojis wife.png"
+dub_timestamps=[121.452]
+dub_characters=["Tojis wife"]

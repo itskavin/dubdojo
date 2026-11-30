@@ -159,3 +159,36 @@ test('converter receives backing track so MP3 and OGG are normalized with the vi
   worker.onmessage({ data: { op: 'done', backing } });
   assert.equal((await job).backing.type, 'audio/mp4');
 });
+
+test('imports the supplied JJK TXT scripts with exact roles and timestamps', async () => {
+  const fixture = name => fs.readFileSync(require('node:path').join(__dirname, 'fixtures/choicer-txt', name), 'utf8');
+  const pack = await read(zip({
+    'Folder/Scene/_pack_info.ini': fixture('_pack_info.ini'),
+    'Folder/Scene/01_a.ini': null, 'Folder/Scene/02_b.ini': null,
+    'Folder/Scene/02_Shoko Ieiri.txt': fixture('02_Shoko Ieiri.txt'),
+    'Folder/Scene/02_Shoko Ieiri.ogg': 'voice',
+    'Folder/Scene/601_Tojis wife.txt': fixture('601_Tojis wife.txt'),
+    'Folder/Scene/601_Tojis wife.mp3': 'voice',
+  }));
+  assert.equal(pack.title, 'Tojis Death JJK DUB'); assert.equal(pack.authors, 'vladxd');
+  assert.deepEqual(Array.from(pack.refs, r => [r.start, r.speaker]), [[8.009, 'Shoko Ieiri'], [121.452, 'Tojis wife']]);
+  assert.equal(pack.refs[0].text, '[Shoko Ieiri] “Its just im uh...”');
+  assert.equal(pack.refs[1].text, '[Tojis wife] “Please take care of Megumi”');
+  assert.equal(pack.clips.length, 2);
+});
+test('mixed INI/TXT packs ignore readmes and do not duplicate backup scripts', async () => {
+  const pack = await read(zip({
+    'Folder/Scene/01_A.TXT': ini({ caption: 'Backup', dub_timestamps: [99], dub_characters: ['Wrong'] }),
+    'Folder/Scene/02_b.ini': null,
+    'Folder/Scene/02_b.TXT': ini({ caption: 'Second', dub_timestamps: [4.07], dub_characters: ['Bear'] }),
+    'Folder/Scene/readme.txt': 'Some instructions. This is not a dialogue script.',
+  }));
+  assert.deepEqual(Array.from(pack.refs, r => [r.start, r.speaker]), [[0, 'Nikki'], [4.07, 'Bear']]);
+  assert.equal(pack.refs.length, 2);
+});
+test('TXT dialogue reports a missing paired voice clip by name', async () => {
+  await assert.rejects(read(zip({
+    'Folder/Scene/01_a.ini': null, 'Folder/Scene/01_a.ogg': null,
+    'Folder/Scene/01_a.txt': ini({ caption: 'Hello', dub_timestamps: [0], dub_characters: ['Nikki'] }),
+  })), /Missing voice clip for 01_a.txt/);
+});

@@ -1,0 +1,6 @@
+[data]
+
+caption="[Shoko Ieiri] “Its just im uh...”"
+image="02_Shoko Ieiri.png"
+dub_timestamps=[8.009]
+dub_characters=["Shoko Ieiri"]
