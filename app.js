@@ -3,6 +3,15 @@
  */
 'use strict';
 
+// Old refresh links should keep the normal site URL in the address bar.
+{
+  const url = new URL(location.href);
+  if (url.searchParams.has('v')) {
+    url.searchParams.delete('v');
+    history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+  }
+}
+
 // ---------------------------------------------------------------- helpers
 const $main = document.getElementById('view');
 let $view = $main; // the router points this at the current page's content area
